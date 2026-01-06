@@ -1,8 +1,11 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Body } from '@nestjs/common';
 import { AuthService } from './services/auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { AuthTokens } from '../../shared/types/auth.types';
+import { CurrentUser } from 'src/shared/decorators/auth/current-user.decorator';
+import { Auth } from 'src/shared/decorators/auth/auth.decorator';
+import type { TokenPayload } from 'src/shared/types/jwt.types';
 
 @Controller('auth')
 export class AuthController {
@@ -16,5 +19,12 @@ export class AuthController {
   @Post('login')
   async login(@Body() loginDto: LoginDto): Promise<AuthTokens> {
     return this.authService.login(loginDto);
+  }
+
+  @Post('logout')
+  @Auth()
+  async logout(@CurrentUser() user: TokenPayload): Promise<void> {
+    console.log(`User ${user.sub} is logging out`);
+    return this.authService.logout(user.sub);
   }
 }

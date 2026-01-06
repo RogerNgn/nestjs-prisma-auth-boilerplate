@@ -1,13 +1,31 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { jwtConstants } from '../../../config/jwt.config';
 import { TokenPayload } from '../../../shared/types/jwt.types';
 import { AuthTokens } from '../../../shared/types/auth.types';
+import { RedisService } from '../../redis/redis.service';
+import { ConfigService } from '@nestjs/config';
 
 @Injectable()
 export class TokenService {
   private readonly logger = new Logger(TokenService.name);
-  constructor(private readonly jwtService: JwtService) {}
+  private readonly REFRESH_TOKEN_PREFIX = 'refresh_token:';
+  private readonly secret: string;
+  private readonly accessTokenExpiresIn: string;
+  private readonly refreshTokenExpiresIn: string;
+
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly redisService: RedisService,
+    private readonly configService: ConfigService,
+  ) {
+    this.secret = this.configService.getOrThrow<string>('jwt.secret');
+    this.accessTokenExpiresIn = this.configService.getOrThrow<string>(
+      'jwt.accessTokenExpiresIn',
+    );
+    this.refreshTokenExpiresIn = this.configService.getOrThrow<string>(
+      'jwt.refreshTokenExpiresIn',
+    );
+  }
 
   generateAccessToken(
     userId: string,
@@ -24,8 +42,8 @@ export class TokenService {
       type: 'access',
     };
     return this.jwtService.sign(payload, {
-      secret: jwtConstants.accessTokenSecret,
-      expiresIn: jwtConstants.accessTokenExpiresIn,
+      secret: this.secret,
+      expiresIn: this.accessTokenExpiresIn,
     } as any);
   }
 
@@ -44,17 +62,17 @@ export class TokenService {
       type: 'refresh',
     };
     return this.jwtService.sign(payload, {
-      secret: jwtConstants.refreshTokenSecret,
-      expiresIn: jwtConstants.refreshTokenExpiresIn,
+      secret: this.secret,
+      expiresIn: this.refreshTokenExpiresIn,
     } as any);
   }
 
-  generateTokensPair(
+  async generateTokensPair(
     userId: string,
     email: string,
     firstName: string,
     lastName: string,
-  ): AuthTokens {
+  ): Promise<AuthTokens> {
     this.logger.log(`Generating token pair for user ${userId}`);
     const accessToken = this.generateAccessToken(
       userId,
@@ -69,9 +87,54 @@ export class TokenService {
       lastName,
     );
 
+    await this.saveRefreshToken(userId, refreshToken);
+
     return {
       accessToken,
       refreshToken,
     };
+  }
+
+  private async saveRefreshToken(
+    userId: string,
+    refreshToken: string,
+  ): Promise<void> {
+    const key = `${this.REFRESH_TOKEN_PREFIX}${userId}`;
+    const expiresIn = this.parseExpiresIn(this.refreshTokenExpiresIn);
+    await this.redisService.set(key, refreshToken, expiresIn);
+    this.logger.log(`Refresh token saved to Redis for user ${userId}`);
+  }
+
+  async validateRefreshToken(
+    userId: string,
+    refreshToken: string,
+  ): Promise<boolean> {
+    const key = `${this.REFRESH_TOKEN_PREFIX}${userId}`;
+    const storedToken = await this.redisService.get(key);
+    return storedToken === refreshToken;
+  }
+
+  async revokeRefreshToken(userId: string): Promise<void> {
+    const key = `${this.REFRESH_TOKEN_PREFIX}${userId}`;
+    await this.redisService.del(key);
+    this.logger.log(`Refresh token revoked for user ${userId}`);
+  }
+
+  private parseExpiresIn(expiresIn: string): number {
+    const unit = expiresIn.slice(-1);
+    const value = parseInt(expiresIn.slice(0, -1), 10);
+
+    switch (unit) {
+      case 's':
+        return value;
+      case 'm':
+        return value * 60;
+      case 'h':
+        return value * 60 * 60;
+      case 'd':
+        return value * 24 * 60 * 60;
+      default:
+        return 7 * 24 * 60 * 60;
+    }
   }
 }

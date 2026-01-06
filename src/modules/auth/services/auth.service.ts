@@ -20,6 +20,10 @@ export class AuthService {
     private readonly tokenService: TokenService,
   ) {}
 
+  async logout(userId: string): Promise<void> {
+    await this.tokenService.revokeRefreshToken(userId);
+  }
+
   async login(loginDto: LoginDto): Promise<AuthTokens> {
     const { email, password } = loginDto;
 
@@ -50,7 +54,7 @@ export class AuthService {
       where: { id: userAuth.id },
     });
 
-    return this.tokenService.generateTokensPair(
+    return await this.tokenService.generateTokensPair(
       userAuth.id,
       email,
       userProfile?.firstName || '',
@@ -96,7 +100,7 @@ export class AuthService {
       return newUser;
     });
 
-    return this.tokenService.generateTokensPair(
+    return await this.tokenService.generateTokensPair(
       user.id,
       email,
       firstName,
