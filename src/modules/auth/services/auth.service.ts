@@ -8,6 +8,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { TokenService } from './token.service';
 import { RegisterDto } from '../dto/register.dto';
 import { LoginDto } from '../dto/login.dto';
+import { RefreshTokenDto } from '../dto/refresh-token.dto';
 import { ErrorMessages } from '../../../shared/constants/error-messages';
 import * as bcrypt from 'bcrypt';
 import { AuthTokens } from 'src/shared/types';
@@ -50,9 +51,7 @@ export class AuthService {
       throw new UnauthorizedException(ErrorMessages.AUTH.INVALID_CREDENTIALS);
     }
 
-    const userProfile = await this.prisma.userProfile.findUnique({
-      where: { id: userAuth.id },
-    });
+    const userProfile = userAuth.user?.userProfile;
 
     return await this.tokenService.generateTokensPair(
       userAuth.id,
@@ -105,6 +104,47 @@ export class AuthService {
       email,
       firstName,
       lastName,
+    );
+  }
+
+  async refresh(refreshTokenDto: RefreshTokenDto): Promise<AuthTokens> {
+    const { refreshToken } = refreshTokenDto;
+
+    const payload = await this.tokenService.verifyRefreshToken(refreshToken);
+
+    const isValid = await this.tokenService.validateRefreshToken(
+      payload.sub,
+      refreshToken,
+    );
+
+    if (!isValid) {
+      this.logger.error(`Invalid refresh token for user ${payload.sub}`);
+      throw new UnauthorizedException(ErrorMessages.AUTH.INVALID_CREDENTIALS);
+    }
+
+    const userAuth = await this.prisma.userAuth.findUnique({
+      where: { id: payload.sub },
+      include: {
+        user: {
+          include: {
+            userProfile: true,
+          },
+        },
+      },
+    });
+
+    if (!userAuth) {
+      this.logger.error(`User ${payload.sub} not found`);
+      throw new UnauthorizedException(ErrorMessages.AUTH.INVALID_CREDENTIALS);
+    }
+
+    const userProfile = userAuth.user?.userProfile;
+
+    return await this.tokenService.generateTokensPair(
+      payload.sub,
+      payload.email,
+      userProfile?.firstName || payload.firstName,
+      userProfile?.lastName || payload.lastName,
     );
   }
 }

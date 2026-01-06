@@ -2,6 +2,8 @@ export const ErrorMessages = {
   AUTH: {
     INVALID_CREDENTIALS: 'Invalid email or password',
     USER_ALREADY_EXISTS: 'User with this email already exists',
+    INVALID_TOKEN: 'Invalid token',
+    TOKEN_EXPIRED: 'Token has expired',
   },
 
   VALIDATION: {

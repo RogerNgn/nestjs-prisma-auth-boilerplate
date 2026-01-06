@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { TokenPayload } from '../../../shared/types/jwt.types';
 import { AuthTokens } from '../../../shared/types/auth.types';
 import { RedisService } from '../../redis/redis.service';
 import { ConfigService } from '@nestjs/config';
+import { ErrorMessages } from '../../../shared/constants/error-messages';
 
 @Injectable()
 export class TokenService {
@@ -18,13 +19,16 @@ export class TokenService {
     private readonly redisService: RedisService,
     private readonly configService: ConfigService,
   ) {
-    this.secret = this.configService.getOrThrow<string>('jwt.secret');
-    this.accessTokenExpiresIn = this.configService.getOrThrow<string>(
-      'jwt.accessTokenExpiresIn',
-    );
-    this.refreshTokenExpiresIn = this.configService.getOrThrow<string>(
-      'jwt.refreshTokenExpiresIn',
-    );
+    const jwtConfig = this.configService.getOrThrow<{
+      secret: string;
+      refreshTokenSecret: string;
+      accessTokenExpiresIn: string;
+      refreshTokenExpiresIn: string;
+    }>('jwt');
+
+    this.secret = jwtConfig.secret;
+    this.accessTokenExpiresIn = jwtConfig.accessTokenExpiresIn;
+    this.refreshTokenExpiresIn = jwtConfig.refreshTokenExpiresIn;
   }
 
   generateAccessToken(
@@ -118,6 +122,32 @@ export class TokenService {
     const key = `${this.REFRESH_TOKEN_PREFIX}${userId}`;
     await this.redisService.del(key);
     this.logger.log(`Refresh token revoked for user ${userId}`);
+  }
+
+  async verifyRefreshToken(refreshToken: string): Promise<TokenPayload> {
+    try {
+      const payload =
+        await this.jwtService.verifyAsync<TokenPayload>(refreshToken);
+
+      if (payload.type !== 'refresh') {
+        this.logger.error('Invalid token type');
+        throw new UnauthorizedException(ErrorMessages.AUTH.INVALID_TOKEN);
+      }
+
+      return payload;
+    } catch (error) {
+      this.logger.error('Failed to verify refresh token:', error);
+
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
+
+      if (error.name === 'TokenExpiredError') {
+        throw new UnauthorizedException(ErrorMessages.AUTH.TOKEN_EXPIRED);
+      }
+
+      throw new UnauthorizedException(ErrorMessages.AUTH.INVALID_TOKEN);
+    }
   }
 
   private parseExpiresIn(expiresIn: string): number {
